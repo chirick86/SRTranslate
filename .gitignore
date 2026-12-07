@@ -1,0 +1,32 @@
+# --- Build output and build-time scratch ---
+/builds/
+/.cforms-build/
+/dist/
+*.spec
+
+# --- Secrets: API key lists and any local key files ---
+*_keys.txt
+*.keys
+.env
+
+# --- Runtime output of the translator scripts ---
+logs/
+*.log
+*.jsonl
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# --- IDE / OS ---
+.vs/
+.vscode/
+.idea/
+*.user
+Thumbs.db
+Desktop.ini
+
+# --- Local Claude Code tooling (shared template notes, not part of this project) ---
+/.claude/

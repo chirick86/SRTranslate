@@ -1,0 +1,19 @@
+# Changelog
+
+Versions follow the `yy.m.d` scheme used by the app itself (`kAppVersion` in
+`src/SRTranslate.cpp`, `VERSION` in `SRTranslate.py`). Release tags are `v<version>`.
+
+## [26.12.2] - 2026-12-02
+
+First public release.
+
+- Portable Windows desktop app: drag `.srt` files in, pick a translator chain, translate.
+- Translators: Google Translate (free, no key), DeepL, OpenAI GPT, Anthropic Claude,
+  Google Gemini, and any OpenAI-compatible aggregator (`CUSTOM`).
+- Up to three agents in priority order with automatic fallback, API-key rotation
+  (one key or a key-list file per translator), and retries on server errors.
+- Block-based translation with automatic block splitting when a model returns
+  the wrong number of lines.
+- Editable role prompt for the AI translators, optional output folder,
+  sequential or parallel processing of multiple files.
+- Light/dark theme that follows Windows, including the accent color.

@@ -1,0 +1,60 @@
+name: CI
+
+# Cheap checks on every push / pull request. The full portable build runs in release.yml.
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python checks
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: src/.SRTranslate/py_scripts/SRTranslate
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Compile all scripts
+        run: python -m compileall -q .
+
+      - name: Import every module
+        shell: pwsh
+        run: |
+          Get-ChildItem *.py | ForEach-Object {
+            python -c "import importlib, sys; importlib.import_module(sys.argv[1])" $_.BaseName
+            if ($LASTEXITCODE -ne 0) { throw "Import failed: $($_.Name)" }
+          }
+
+      - name: Versions match
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+        run: |
+          $cpp = (Select-String -Path 'src/SRTranslate.cpp' -Pattern 'kAppVersion = "([^"]+)"').Matches[0].Groups[1].Value
+          $py  = (Select-String -Path 'src/.SRTranslate/py_scripts/SRTranslate/SRTranslate.py' -Pattern '^VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          if ($cpp -ne $py) { throw "Version mismatch: kAppVersion=$cpp, VERSION=$py" }
+          Write-Host "Version $cpp"
+
+      - name: No secrets committed
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+        run: |
+          $hits = git ls-files | Where-Object { $_ -match '_keys\.txt$' }
+          if ($hits) { throw "Key files must not be committed: $hits" }
+          $pattern = 'sk-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}'
+          $found = git grep -n -E $pattern -- . ':!*.md'
+          if ($LASTEXITCODE -eq 0) { throw "Possible API key found:`n$found" }
+          Write-Host "No secrets found."

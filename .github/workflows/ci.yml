@@ -18,10 +18,10 @@ jobs:
         working-directory: src/.SRTranslate/py_scripts/SRTranslate
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.13"
 
@@ -56,5 +56,9 @@ jobs:
           if ($hits) { throw "Key files must not be committed: $hits" }
           $pattern = 'sk-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}'
           $found = git grep -n -E $pattern -- . ':!*.md'
+          # git grep exits 0 = match, 1 = no match, >1 = error.
           if ($LASTEXITCODE -eq 0) { throw "Possible API key found:`n$found" }
+          if ($LASTEXITCODE -gt 1) { throw "git grep failed with exit code $LASTEXITCODE" }
           Write-Host "No secrets found."
+          # The runner's pwsh wrapper exits with $LASTEXITCODE; "no match" (1) is success here.
+          exit 0

@@ -38,7 +38,7 @@ EMOJI:
 '''
 
 
-VERSION = "26.12.2"  # yy.m.d
+VERSION = "26.12.8"  # yy.m.d
 TEST = False  # Test mode (uses FakeTranslate)
 
 # Default user-editable (role) part of the prompt -- [PROMPT]/prompt in settings.ini,

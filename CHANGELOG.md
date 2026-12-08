@@ -3,7 +3,7 @@
 Versions follow the `yy.m.d` scheme used by the app itself (`kAppVersion` in
 `src/SRTranslate.cpp`, `VERSION` in `SRTranslate.py`). Release tags are `v<version>`.
 
-## [Unreleased]
+## [26.12.8] - 2026-12-08
 
 - Command-line mode: `SRTranslate.exe <files>` translates the files in the console without
   opening the window and returns the translator's exit code.

@@ -1749,7 +1749,7 @@ private:
 
 // App version, yy.m.d (e.g. 26.9.29 = 2026-09-29) -- bumped by hand on every meaningful
 // change, shown next to the author credit in the settings drawer footer (see BuildUi()).
-static constexpr const char *kAppVersion = "26.12.2";
+static constexpr const char *kAppVersion = "26.12.8";
 
 // Default for the editable (role) part of the translation prompt -- [PROMPT]/prompt in
 // settings.ini, restored by the drawer's Reset button. Keep in sync with DEFAULT_PROMPT in

@@ -1749,7 +1749,7 @@ private:
 
 // App version, yy.m.d (e.g. 26.9.29 = 2026-09-29) -- bumped by hand on every meaningful
 // change, shown next to the author credit in the settings drawer footer (see BuildUi()).
-static constexpr const char *kAppVersion = "26.12.8";
+static constexpr const char *kAppVersion = "26.12.9";
 
 // Default for the editable (role) part of the translation prompt -- [PROMPT]/prompt in
 // settings.ini, restored by the drawer's Reset button. Keep in sync with DEFAULT_PROMPT in
@@ -5681,23 +5681,30 @@ HANDLE InheritableStdHandle(DWORD stdId, const wchar_t *consoleDevice, bool inpu
                        FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
 }
 
-void PrintToConsole(const wxString &text)
+// Error output: into the caller's terminal, or a message box when there is none.
+void ReportError(bool attached, const wxString &text)
 {
+    if (!attached)
+    {
+        MessageBoxW(nullptr, text.wc_str(), L"SRTranslate", MB_OK | MB_ICONERROR);
+        return;
+    }
     HANDLE out = GetStdHandle(STD_ERROR_HANDLE);
     if (out == nullptr || out == INVALID_HANDLE_VALUE)
     {
         out = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                           nullptr, OPEN_EXISTING, 0, nullptr);
     }
-    const wxScopedCharBuffer utf8 = text.utf8_str();
+    const wxString line = "\n[ERROR]: " + text + "\n";
     DWORD written = 0;
     DWORD mode = 0;
     if (GetConsoleMode(out, &mode))
     {
-        WriteConsoleW(out, text.wc_str(), static_cast<DWORD>(text.length()), &written, nullptr);
+        WriteConsoleW(out, line.wc_str(), static_cast<DWORD>(line.length()), &written, nullptr);
     }
     else
     {
+        const wxScopedCharBuffer utf8 = line.utf8_str();
         WriteFile(out, utf8.data(), static_cast<DWORD>(utf8.length()), &written, nullptr);
     }
 }
@@ -5705,14 +5712,12 @@ void PrintToConsole(const wxString &text)
 // Runs the translator on the given files and returns its exit code.
 int Run(const wxArrayString &args)
 {
-    // Typed in a terminal: write into that terminal. Launched without one (files dropped
-    // onto the exe in Explorer, a shortcut): open a console window of our own.
+    // Typed in a terminal: the translator writes into that terminal. Launched without one
+    // (files dropped onto the exe in Explorer, a shortcut): the translator -- a console
+    // program -- gets a console of its own from Windows, exactly as when it's started
+    // directly, so the default terminal app (e.g. Windows Terminal) hosts it. AllocConsole()
+    // here would instead always open a legacy conhost window.
     const bool attached = AttachConsole(ATTACH_PARENT_PROCESS) != FALSE;
-    if (!attached)
-    {
-        AllocConsole();
-    }
-    SetConsoleOutputCP(CP_UTF8);
 
     const wxFileName exeFile(wxStandardPaths::Get().GetExecutablePath());
     const wxString appRoot = exeFile.GetPath();
@@ -5722,7 +5727,7 @@ int Run(const wxArrayString &args)
     int exitCode = 1;
     if (!wxFileExists(scriptExe))
     {
-        PrintToConsole("\n[ERROR]: Packaged translator not found. Run build.cmd first.\n" + scriptExe + "\n");
+        ReportError(attached, "Packaged translator not found. Run build.cmd first.\n" + scriptExe);
     }
     else
     {
@@ -5736,38 +5741,36 @@ int Run(const wxArrayString &args)
             commandLine += " \"" + file.GetFullPath() + "\"";
         }
 
-        // In a terminal the shell doesn't wait for a GUI exe and reads the keyboard itself,
-        // so the child gets an empty pipe as its input -- that also skips the script's "Press
-        // any key" pause (NUL won't do: Python reports it as a tty). In a console window of
-        // our own that pause keeps the result visible.
-        HANDLE in = nullptr;
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        HANDLE in = nullptr, out = nullptr, err = nullptr;
+        DWORD creationFlags = CREATE_NEW_CONSOLE;
+        BOOL inheritHandles = FALSE;
         if (attached)
         {
+            // The shell doesn't wait for a GUI exe and reads the keyboard itself, so the
+            // child gets an empty pipe as its input -- that also skips the script's "Press
+            // any key" pause (NUL won't do: Python reports it as a tty).
             SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
             HANDLE writeEnd = nullptr;
             if (CreatePipe(&in, &writeEnd, &sa, 0))
             {
                 CloseHandle(writeEnd);
             }
+            out = InheritableStdHandle(STD_OUTPUT_HANDLE, L"CONOUT$", false);
+            err = InheritableStdHandle(STD_ERROR_HANDLE, L"CONOUT$", false);
+            si.dwFlags = STARTF_USESTDHANDLES;
+            si.hStdInput = in;
+            si.hStdOutput = out;
+            si.hStdError = err;
+            creationFlags = 0;
+            inheritHandles = TRUE;
         }
-        else
-        {
-            in = InheritableStdHandle(STD_INPUT_HANDLE, L"CONIN$", true);
-        }
-        HANDLE out = InheritableStdHandle(STD_OUTPUT_HANDLE, L"CONOUT$", false);
-        HANDLE err = InheritableStdHandle(STD_ERROR_HANDLE, L"CONOUT$", false);
-
-        STARTUPINFOW si{};
-        si.cb = sizeof(si);
-        si.dwFlags = STARTF_USESTDHANDLES;
-        si.hStdInput = in;
-        si.hStdOutput = out;
-        si.hStdError = err;
-        PROCESS_INFORMATION pi{};
 
         std::wstring mutableCommandLine = commandLine.ToStdWstring();
-        if (CreateProcessW(nullptr, &mutableCommandLine[0], nullptr, nullptr, TRUE, 0, nullptr,
-                           appRoot.wc_str(), &si, &pi))
+        if (CreateProcessW(nullptr, &mutableCommandLine[0], nullptr, nullptr, inheritHandles, creationFlags,
+                           nullptr, appRoot.wc_str(), &si, &pi))
         {
             WaitForSingleObject(pi.hProcess, INFINITE);
             DWORD code = 1;
@@ -5778,8 +5781,7 @@ int Run(const wxArrayString &args)
         }
         else
         {
-            PrintToConsole(wxString::Format("\n[ERROR]: Unable to start the translator (error %lu).\n",
-                                            GetLastError()));
+            ReportError(attached, wxString::Format("Unable to start the translator (error %lu).", GetLastError()));
         }
 
         for (HANDLE handle : {in, out, err})
@@ -5791,7 +5793,10 @@ int Run(const wxArrayString &args)
         }
     }
 
-    FreeConsole();
+    if (attached)
+    {
+        FreeConsole();
+    }
     return exitCode;
 }
 } // namespace CliMode

@@ -157,8 +157,8 @@ build-portable-tools.ps1                     external-tool packaging (unused by 
 3. Tag and push the version:
 
    ```cmd
-   git tag v26.12.8
-   git push origin v26.12.8
+   git tag v26.12.9
+   git push origin v26.12.9
    ```
 
 The **Release** workflow checks that the tag matches both version constants, builds the portable

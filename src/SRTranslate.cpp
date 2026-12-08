@@ -5654,11 +5654,167 @@ void ModelListProcess::OnTerminate(int, int status)
     delete this;
 }
 
+#ifdef _WIN32
+// Command-line mode: "SRTranslate.exe a.srt b.srt" translates the given files in a console
+// instead of opening the window -- the same as running SRTranslate.py on them directly.
+// The packaged script (resources\py_scripts\SRTranslate.exe) is started with this exe's
+// folder as its cwd, so it uses the GUI's own settings.ini, key files and logs\.
+namespace CliMode
+{
+// Returns an inheritable duplicate of a std handle of this process, or opens the console
+// device (CONIN$/CONOUT$) when the handle isn't set -- a GUI-subsystem process attached to
+// a console only gets real std handles when the caller redirected them.
+HANDLE InheritableStdHandle(DWORD stdId, const wchar_t *consoleDevice, bool input)
+{
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    HANDLE current = GetStdHandle(stdId);
+    if (current != nullptr && current != INVALID_HANDLE_VALUE)
+    {
+        HANDLE duplicate = nullptr;
+        if (DuplicateHandle(GetCurrentProcess(), current, GetCurrentProcess(), &duplicate, 0, TRUE,
+                            DUPLICATE_SAME_ACCESS))
+        {
+            return duplicate;
+        }
+    }
+    return CreateFileW(consoleDevice, input ? GENERIC_READ : (GENERIC_READ | GENERIC_WRITE),
+                       FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+}
+
+void PrintToConsole(const wxString &text)
+{
+    HANDLE out = GetStdHandle(STD_ERROR_HANDLE);
+    if (out == nullptr || out == INVALID_HANDLE_VALUE)
+    {
+        out = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                          nullptr, OPEN_EXISTING, 0, nullptr);
+    }
+    const wxScopedCharBuffer utf8 = text.utf8_str();
+    DWORD written = 0;
+    DWORD mode = 0;
+    if (GetConsoleMode(out, &mode))
+    {
+        WriteConsoleW(out, text.wc_str(), static_cast<DWORD>(text.length()), &written, nullptr);
+    }
+    else
+    {
+        WriteFile(out, utf8.data(), static_cast<DWORD>(utf8.length()), &written, nullptr);
+    }
+}
+
+// Runs the translator on the given files and returns its exit code.
+int Run(const wxArrayString &args)
+{
+    // Typed in a terminal: write into that terminal. Launched without one (files dropped
+    // onto the exe in Explorer, a shortcut): open a console window of our own.
+    const bool attached = AttachConsole(ATTACH_PARENT_PROCESS) != FALSE;
+    if (!attached)
+    {
+        AllocConsole();
+    }
+    SetConsoleOutputCP(CP_UTF8);
+
+    const wxFileName exeFile(wxStandardPaths::Get().GetExecutablePath());
+    const wxString appRoot = exeFile.GetPath();
+    const wxString scriptExe = exeFile.GetPathWithSep() + "resources" + wxFILE_SEP_PATH + "py_scripts" +
+                               wxFILE_SEP_PATH + exeFile.GetName() + ".exe";
+
+    int exitCode = 1;
+    if (!wxFileExists(scriptExe))
+    {
+        PrintToConsole("\n[ERROR]: Packaged translator not found. Run build.cmd first.\n" + scriptExe + "\n");
+    }
+    else
+    {
+        // Relative paths are resolved against the caller's cwd before the child gets
+        // the app root as its own cwd.
+        wxString commandLine = "\"" + scriptExe + "\"";
+        for (const wxString &arg : args)
+        {
+            wxFileName file(arg);
+            file.MakeAbsolute();
+            commandLine += " \"" + file.GetFullPath() + "\"";
+        }
+
+        // In a terminal the shell doesn't wait for a GUI exe and reads the keyboard itself,
+        // so the child gets an empty pipe as its input -- that also skips the script's "Press
+        // any key" pause (NUL won't do: Python reports it as a tty). In a console window of
+        // our own that pause keeps the result visible.
+        HANDLE in = nullptr;
+        if (attached)
+        {
+            SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+            HANDLE writeEnd = nullptr;
+            if (CreatePipe(&in, &writeEnd, &sa, 0))
+            {
+                CloseHandle(writeEnd);
+            }
+        }
+        else
+        {
+            in = InheritableStdHandle(STD_INPUT_HANDLE, L"CONIN$", true);
+        }
+        HANDLE out = InheritableStdHandle(STD_OUTPUT_HANDLE, L"CONOUT$", false);
+        HANDLE err = InheritableStdHandle(STD_ERROR_HANDLE, L"CONOUT$", false);
+
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = in;
+        si.hStdOutput = out;
+        si.hStdError = err;
+        PROCESS_INFORMATION pi{};
+
+        std::wstring mutableCommandLine = commandLine.ToStdWstring();
+        if (CreateProcessW(nullptr, &mutableCommandLine[0], nullptr, nullptr, TRUE, 0, nullptr,
+                           appRoot.wc_str(), &si, &pi))
+        {
+            WaitForSingleObject(pi.hProcess, INFINITE);
+            DWORD code = 1;
+            GetExitCodeProcess(pi.hProcess, &code);
+            exitCode = static_cast<int>(code);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+        else
+        {
+            PrintToConsole(wxString::Format("\n[ERROR]: Unable to start the translator (error %lu).\n",
+                                            GetLastError()));
+        }
+
+        for (HANDLE handle : {in, out, err})
+        {
+            if (handle != nullptr && handle != INVALID_HANDLE_VALUE)
+            {
+                CloseHandle(handle);
+            }
+        }
+    }
+
+    FreeConsole();
+    return exitCode;
+}
+} // namespace CliMode
+#endif
+
 class CFormsApp : public wxApp
 {
 public:
     bool OnInit() override
     {
+#ifdef _WIN32
+        if (argc > 1)
+        {
+            wxArrayString files;
+            for (int i = 1; i < argc; ++i)
+            {
+                files.Add(argv[i]);
+            }
+            m_cliExitCode = CliMode::Run(files);
+            m_cliMode = true;
+            return true;
+        }
+#endif
 #ifdef _WIN32
         // Enables wx's own MSW dark-mode support (available since wx 3.3), which is what
         // actually drives the native header control's built-in dark custom-draw logic
@@ -5670,6 +5826,17 @@ public:
         frame->Show(true);
         return true;
     }
+
+    // In command-line mode there's no window and no event loop: the work is already done
+    // in OnInit(), and the translator's exit code becomes this process's exit code.
+    int OnRun() override
+    {
+        return m_cliMode ? m_cliExitCode : wxApp::OnRun();
+    }
+
+private:
+    bool m_cliMode = false;
+    int m_cliExitCode = 0;
 };
 
 wxIMPLEMENT_APP(CFormsApp);

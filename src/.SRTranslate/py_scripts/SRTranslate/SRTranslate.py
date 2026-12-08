@@ -885,6 +885,25 @@ def translate_block(block_text, block_num=0):
     return 500, 'FAILED', f'Failed to translate the block after trying all {len(translators_list)} models'
 
 
+def enter_app_root():
+    """Switch the cwd to the portable app's root folder when running packaged.
+
+    settings.ini, the key files and logs/ are all resolved relative to the cwd.
+    The GUI launches the packaged script with its own folder (the app root) as
+    the cwd, but a direct call from a terminal starts it in an arbitrary folder.
+    The packaged exe lives in <root>/resources/py_scripts/, so when that layout
+    is detected the cwd moves to <root> and the GUI's settings.ini is used.
+    Running from source (python SRTranslate.py) keeps the current folder.
+    """
+    if not getattr(sys, 'frozen', False):
+        return
+    exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+    resources_dir = os.path.dirname(exe_dir)
+    if (os.path.basename(exe_dir).lower() == 'py_scripts'
+            and os.path.basename(resources_dir).lower() == 'resources'):
+        os.chdir(os.path.dirname(resources_dir))
+
+
 def main():
     """Entry point - processes one or more files.
 
@@ -899,12 +918,16 @@ def main():
         print("Drag one or more .srt files onto this script")
         return True
 
+    # Files to process, from the command line. Made absolute before
+    # enter_app_root() may change the cwd, so relative paths keep pointing
+    # at the files the caller meant.
+    files = [os.path.abspath(f) for f in sys.argv[1:]]
+    enter_app_root()
+
     # Load the configuration into globals
     load_config()
 
     global key_index, model_idx
-    # Files to process, from the command line
-    files = sys.argv[1:]
     total_files = len(files)
     success_count = 0
     error_count = 0

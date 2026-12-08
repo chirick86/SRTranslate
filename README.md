@@ -29,6 +29,11 @@ original (or into a folder of your choice) as `<name>.<lang>.<translator>.srt`.
 - **Fully portable**: one folder with no Python and no installer. Settings live in
   `settings.ini` next to the exe.
 - Light and dark themes that follow Windows, including the accent color.
+- **Command-line mode**: `SRTranslate.exe a.srt b.srt` translates the given files in the
+  console, with the same `settings.ini` and key files as the GUI, and exits with code 0 on
+  success or 1 on failure. Run it from a terminal, or drop files onto the exe in Explorer.
+  A terminal doesn't wait for the GUI exe to finish; for a waiting call (e.g. in a batch
+  file) use `start /wait SRTranslate.exe a.srt` or `resources\py_scripts\SRTranslate.exe a.srt`.
 
 ## Download
 
@@ -125,6 +130,8 @@ py SRTranslate.py movie.srt
 ```
 
 The script reads `settings.ini` from the current folder and creates a default one if it is missing.
+The packaged script (`resources\py_scripts\SRTranslate.exe` in the portable folder) always uses
+the app folder instead, whatever the current folder is.
 
 ## Project layout
 
